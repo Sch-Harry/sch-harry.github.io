@@ -1,2 +1,3 @@
 # sch-harry.github.io
-Creating a website to allow for webpage VR controller testing
+Creating an overarching website, initial reasoning:
+    Creating a website to allow for webpage VR controller testing
