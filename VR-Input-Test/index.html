@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebXR Input-to-Render Latency Test</title>
+  <link rel="stylesheet" href="css/style.css" />
+
+  <!-- Three.js from CDN. If you'd rather not depend on the CDN, vendor it
+       into ./vendor/three.module.js and change this URL to "./vendor/three.module.js". -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="ui">
+    <h1>WebXR Input Latency Test</h1>
+    <p>
+      Each trigger press (or pinch) toggles the target's colour and records
+      the time from the input event to the predicted display time of the
+      frame that first shows the change.
+    </p>
+
+    <div class="button-row">
+      <button id="enter-vr">Enter VR</button>
+      <button id="export-csv" disabled>Export CSV</button>
+      <button id="clear-data" class="secondary">Clear data</button>
+    </div>
+
+    <pre id="stats">No samples yet.</pre>
+
+    <!-- Filled and revealed by "Export CSV". This is the reliable export path
+         on the headset, where blob downloads are flaky and the console is
+         effectively unreachable. -->
+    <textarea id="csv-out" readonly hidden
+      spellcheck="false"
+      aria-label="Exported CSV data"></textarea>
+
+    <p class="hint">
+      Samples are saved to this origin's localStorage, so they survive a
+      reload. Press <strong>Clear data</strong> between participants.
+      Stats are also drawn on a panel in front of you inside VR.
+    </p>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
