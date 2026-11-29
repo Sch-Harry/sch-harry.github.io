@@ -8,6 +8,9 @@ const exportBtn = document.getElementById('export-csv');
 const clearBtn  = document.getElementById('clear-data');
 const statsEl   = document.getElementById('stats');
 const csvBox    = document.getElementById('csv-out');
+const modeEl    = document.getElementById('mode-status');
+
+function setMode(text) { modeEl.textContent = text; }
 
 // ---------------------------------------------------------------------------
 // Renderer / scene
@@ -28,8 +31,8 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(0, 1.5, 0);
 
 // -- Stimulus target --------------------------------------------------------
-const COLOR_IDLE = 0x2b6cff; // blue
-const COLOR_HIT  = 0x2ecc71; // green
+const COLOR_IDLE = 0x2b6cff;
+const COLOR_HIT  = 0x2ecc71;
 
 const targetMat = new THREE.MeshBasicMaterial({
   color: COLOR_IDLE,
@@ -39,7 +42,7 @@ const target = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), targetMat);
 target.position.set(0, 1.5, -1.2);
 scene.add(target);
 
-// -- 3D stats panel (visible inside VR, since the page UI is not) ----------
+// -- 3D stats panel (visible inside VR) ------------------------------------
 const panelCanvas = document.createElement('canvas');
 panelCanvas.width  = 512;
 panelCanvas.height = 256;
@@ -70,12 +73,15 @@ drawPanel(['No samples yet.']);
 // ---------------------------------------------------------------------------
 // Persistence
 //
-// `samples` is an array of objects:
-//   { latency: number(ms), handedness: string, rayMode: string, refreshHz: number|null }
-//
-// Saved to this origin's localStorage so a reload (or a dropped session)
-// doesn't lose data. Scoped to the origin, NOT to the participant — hit
-// "Clear data" between participants.
+// Sample shape:
+//   {
+//     latency:     number (ms),
+//     source:      'dom' | 'immersive',
+//     pointerType: 'touch' | 'mouse' | 'pen' | 'unknown' | '' (immersive),
+//     handedness:  'left' | 'right' | 'none' | '',
+//     rayMode:     'tracked-pointer' | 'gaze' | 'screen' | 'transient-pointer' | '',
+//     refreshHz:   number | null
+//   }
 // ---------------------------------------------------------------------------
 const STORAGE_KEY = 'webxr-latency-samples-v1';
 
@@ -85,17 +91,13 @@ function loadSamples() {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  } catch { return []; }
 }
 
 function saveSamples() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(samples));
-  } catch {
-    // Quota or private-mode failure. Data is still in memory; export still works.
-  }
+  } catch { /* quota / private mode */ }
 }
 
 const samples = loadSamples();
@@ -103,12 +105,15 @@ const samples = loadSamples();
 // ---------------------------------------------------------------------------
 // Latency collection
 //
-// `pending` holds the timestamp of an input event that has been applied to
-// the scene but not yet rendered. The first frame rendered after the event
-// is the first frame the change appears in, and that frame's
-// `predictedDisplayTime` is our best proxy for "when the pixels light up".
+// Two input paths feed `pending`:
+//   - Immersive WebXR: session 'selectstart' with XRInputSourceEvent.
+//   - 2D page:         DOM 'pointerdown' from the controller ray or mouse.
+//
+// Both toggle the target synchronously, so the next render is the first
+// frame that shows the change. The animation-loop callback then measures
+// the gap to that frame.
 // ---------------------------------------------------------------------------
-let pending = null;   // { tInput, handedness, rayMode }
+let pending = null;
 let isHit = false;
 
 function latencies() {
@@ -157,23 +162,46 @@ function refreshStats() {
   exportBtn.disabled = false;
 }
 
+// -- Immersive path ---------------------------------------------------------
 function onSelectStart(event) {
-  // XRInputSourceEvent.timeStamp is a DOMHighResTimeStamp in the same time
-  // base as XRFrame.predictedDisplayTime. Fall back if it is ever 0.
   const tInput = event.timeStamp > 0 ? event.timeStamp : performance.now();
   const src = event.inputSource;
 
-  // Toggle the visual synchronously so the change is in the next render.
   isHit = !isHit;
   targetMat.color.setHex(isHit ? COLOR_HIT : COLOR_IDLE);
 
   pending = {
     tInput,
+    source: 'immersive',
+    pointerType: '',
     handedness: src?.handedness ?? 'none',
-    // 'tracked-pointer' | 'gaze' | 'screen' | 'transient-pointer'
     rayMode: src?.targetRayMode ?? 'unknown',
   };
 }
+
+// -- 2D page path -----------------------------------------------------------
+//
+// Attached on `window` in capture phase so it fires before any handler that
+// might stop propagation. Clicks inside #ui are ignored so the buttons don't
+// count as samples.
+function onPointerDown(event) {
+  if (event.target?.closest?.('#ui')) return;
+
+  const tInput = event.timeStamp > 0 ? event.timeStamp : performance.now();
+
+  isHit = !isHit;
+  targetMat.color.setHex(isHit ? COLOR_HIT : COLOR_IDLE);
+
+  pending = {
+    tInput,
+    source: 'dom',
+    pointerType: event.pointerType || 'unknown',
+    handedness: '',
+    rayMode: '',
+  };
+}
+
+window.addEventListener('pointerdown', onPointerDown, true);
 
 // ---------------------------------------------------------------------------
 // Render loop
@@ -205,23 +233,35 @@ renderer.setAnimationLoop((time, frame) => {
       placeTargetInFrontOfViewer();
       targetPlaced = true;
     }
+  }
 
-    if (pending) {
-      // predictedDisplayTime is when this frame is expected to be shown.
-      const latency = frame.predictedDisplayTime - pending.tInput;
-      const session = renderer.xr.getSession();
+  if (pending) {
+    let latency;
+    let refreshHz = null;
 
-      samples.push({
-        latency,
-        handedness: pending.handedness,
-        rayMode: pending.rayMode,
-        refreshHz: session?.frameRate ?? null,
-      });
-      pending = null;
-
-      saveSamples();
-      refreshStats();
+    if (frame) {
+      // Immersive: predictedDisplayTime is our best proxy for scan-out.
+      latency = frame.predictedDisplayTime - pending.tInput;
+      refreshHz = renderer.xr.getSession()?.frameRate ?? null;
+    } else {
+      // 2D page: `time` is the rAF timestamp of the frame that will show
+      // the change. Same time base as event.timeStamp, so the subtraction
+      // is valid.
+      latency = time - pending.tInput;
     }
+
+    samples.push({
+      latency,
+      source: pending.source,
+      pointerType: pending.pointerType,
+      handedness: pending.handedness,
+      rayMode: pending.rayMode,
+      refreshHz,
+    });
+    pending = null;
+
+    saveSamples();
+    refreshStats();
   }
 
   renderer.render(scene, camera);
@@ -259,26 +299,27 @@ enterBtn.addEventListener('click', async () => {
   session.addEventListener('end', () => {
     enterBtn.disabled = false;
     exportBtn.disabled = samples.length === 0;
+    setMode('Mode: 2D — pull the trigger or click outside this panel.');
   });
 
   enterBtn.disabled = true;
+  setMode('Mode: VR — pull the trigger to record a sample.');
 });
 
 // ---------------------------------------------------------------------------
 // CSV export + clear
-//
-// No blob download: it's unreliable in the Quest Browser and the file is
-// awkward to retrieve from the headset. Instead copy to the clipboard and
-// also dump the CSV into a visible textarea as a guaranteed fallback.
 // ---------------------------------------------------------------------------
 function toCSV() {
-  const header = 'index,latency_ms,handedness,target_ray_mode,refresh_hz';
+  const header =
+    'index,latency_ms,source,pointer_type,handedness,target_ray_mode,refresh_hz';
   const rows = samples.map((s, i) =>
     [
       i,
       s.latency.toFixed(3),
-      s.handedness,
-      s.rayMode,
+      s.source ?? '',
+      s.pointerType ?? '',
+      s.handedness ?? '',
+      s.rayMode ?? '',
       s.refreshHz ?? '',
     ].join(',')
   );
@@ -299,9 +340,7 @@ exportBtn.addEventListener('click', async () => {
     exportBtn.textContent = 'Select text below';
   }
 
-  setTimeout(() => {
-    exportBtn.textContent = 'Export CSV';
-  }, 2000);
+  setTimeout(() => { exportBtn.textContent = 'Export CSV'; }, 2000);
 });
 
 clearBtn.addEventListener('click', () => {
@@ -322,6 +361,7 @@ window.addEventListener('resize', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Initial state: pick up anything restored from localStorage
+// Initial state
 // ---------------------------------------------------------------------------
 refreshStats();
+setMode('Mode: 2D — pull the trigger or click outside this panel.');

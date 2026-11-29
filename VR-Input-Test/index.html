@@ -6,8 +6,6 @@
   <title>WebXR Input-to-Render Latency Test</title>
   <link rel="stylesheet" href="css/style.css" />
 
-  <!-- Three.js from CDN. If you'd rather not depend on the CDN, vendor it
-       into ./vendor/three.module.js and change this URL to "./vendor/three.module.js". -->
   <script type="importmap">
   {
     "imports": {
@@ -20,22 +18,21 @@
   <div id="ui">
     <h1>WebXR Input Latency Test</h1>
     <p>
-      Each trigger press (or pinch) toggles the target's colour and records
-      the time from the input event to the predicted display time of the
-      frame that first shows the change.
+      Pull the trigger (or pinch, or click on desktop) anywhere outside this
+      panel to record a sample. The target's colour toggles and the time to
+      the next rendered frame is logged. No VR session required.
     </p>
 
     <div class="button-row">
-      <button id="enter-vr">Enter VR</button>
+      <button id="enter-vr">Enter VR (optional)</button>
       <button id="export-csv" disabled>Export CSV</button>
       <button id="clear-data" class="secondary">Clear data</button>
     </div>
 
+    <p id="mode-status" class="hint">Mode: 2D — pull the trigger or click outside this panel.</p>
+
     <pre id="stats">No samples yet.</pre>
 
-    <!-- Filled and revealed by "Export CSV". This is the reliable export path
-         on the headset, where blob downloads are flaky and the console is
-         effectively unreachable. -->
     <textarea id="csv-out" readonly hidden
       spellcheck="false"
       aria-label="Exported CSV data"></textarea>

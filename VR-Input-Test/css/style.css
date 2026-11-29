@@ -20,7 +20,6 @@ html, body {
   overflow: hidden;
 }
 
-/* The WebGL canvas is appended to <body>; keep the UI above it. */
 canvas { display: block; }
 
 #ui {
@@ -111,6 +110,13 @@ button:disabled {
   margin-top: 14px;
   font-size: 12px;
   color: #5c5c6b;
+}
+
+/* The mode line under the buttons: tighter spacing so it doesn't push
+   the stats block too far down. */
+#mode-status {
+  margin: 14px 0 0;
+  color: #8b8b98;
 }
 
 .hint strong { color: #8b8b98; }
